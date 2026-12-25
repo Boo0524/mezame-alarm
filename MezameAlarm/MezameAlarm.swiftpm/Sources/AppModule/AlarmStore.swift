@@ -1,4 +1,5 @@
 import AlarmKit
+import AppIntents
 import Combine
 import Foundation
 import SwiftUI
@@ -44,7 +45,7 @@ final class AlarmStore: ObservableObject {
         scheduledIDs = settings.scheduledIDs
         checkIDs = settings.checkIDs
         authorizationText = Self.text(for: AlarmManager.shared.authorizationState)
-        registeredCount = (try? AlarmManager.shared.alarms.count) ?? 0
+        registeredCount = AlarmManager.shared.alarms.count
     }
 
     // MARK: - 時刻の計算
@@ -108,7 +109,7 @@ final class AlarmStore: ObservableObject {
 
     func refreshStatus() {
         authorizationText = Self.text(for: AlarmManager.shared.authorizationState)
-        registeredCount = (try? AlarmManager.shared.alarms.count) ?? 0
+        registeredCount = AlarmManager.shared.alarms.count
     }
 
     private func requestAuthorization() async -> Bool {
@@ -234,19 +235,26 @@ final class AlarmStore: ObservableObject {
     /// 「できれば」アラーム（停止ボタン＋5分スヌーズ）。
     private func scheduleSoftAlarm(id: UUID) async throws {
         let time = softTime
+        // 停止ボタンはシステムが自動で表示する（stopButton付き初期化子はdeprecated）。
         let alert = AlarmPresentation.Alert(
             title: "できれば起きる時間です",
-            stopButton: .stopButton,
-            secondaryButton: .snoozeButton,
+            secondaryButton: AlarmButton(
+                text: "スヌーズ",
+                textColor: .white,
+                systemImageName: "repeat"
+            ),
             secondaryButtonBehavior: .countdown
         )
         let countdown = AlarmPresentation.Countdown(
-            title: "スヌーズ中",
-            pauseButton: .pauseButton
+            title: "スヌーズ中"
         )
         let paused = AlarmPresentation.Paused(
             title: "スヌーズを一時停止中",
-            resumeButton: .resumeButton
+            resumeButton: AlarmButton(
+                text: "再開",
+                textColor: .white,
+                systemImageName: "play.circle"
+            )
         )
         let presentation = AlarmPresentation(alert: alert, countdown: countdown, paused: paused)
         let attributes = AlarmAttributes(
@@ -284,8 +292,11 @@ final class AlarmStore: ObservableObject {
     ) async throws {
         let alert = AlarmPresentation.Alert(
             title: title,
-            stopButton: .stopButton,
-            secondaryButton: .openAppButton,
+            secondaryButton: AlarmButton(
+                text: "アプリを開く",
+                textColor: .white,
+                systemImageName: "arrow.up.forward.app"
+            ),
             secondaryButtonBehavior: .custom
         )
         let presentation = AlarmPresentation(alert: alert)
@@ -307,7 +318,7 @@ final class AlarmStore: ObservableObject {
             schedule: schedule,
             attributes: attributes,
             stopIntent: nil,
-            secondaryIntent: nil,
+            secondaryIntent: OpenMezameAppIntent(),
             sound: .default
         )
         _ = try await AlarmManager.shared.schedule(id: id, configuration: configuration)
@@ -317,7 +328,7 @@ final class AlarmStore: ObservableObject {
 
     /// このアプリが登録したアラームをすべてキャンセルする。
     private func cancelAllExisting() throws {
-        let existing = try AlarmManager.shared.alarms
+        let existing = AlarmManager.shared.alarms
         for alarm in existing {
             try AlarmManager.shared.cancel(id: alarm.id)
         }
@@ -399,5 +410,16 @@ final class AlarmStore: ObservableObject {
         case .notDetermined: return "未許可（セット時に確認します）"
         @unknown default: return "不明"
         }
+    }
+}
+
+/// アラーム画面の「アプリを開く」ボタンを押したときに実行されるIntent。
+/// openAppWhenRun = true なので、実行と同時にアプリが前面に開く。
+struct OpenMezameAppIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "アプリを開く"
+    static var openAppWhenRun: Bool = true
+
+    func perform() async throws -> some IntentResult {
+        .result()
     }
 }
