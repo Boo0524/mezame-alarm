@@ -74,6 +74,9 @@ jobs:
           ' || echo MezameAlarm)"
           echo "Using scheme: ${SCHEME}"
 
+          # ビルド出力を build.log に保存し、失敗時も末尾にエラー要約を出す。
+          # （ログ全文を開かなくても、最後の数十行だけで原因が分かるようにするため）
+          set +e
           xcodebuild build \
             -scheme "${SCHEME}" \
             -configuration Release \
@@ -81,7 +84,18 @@ jobs:
             -derivedDataPath "${GITHUB_WORKSPACE}/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+            CODE_SIGN_IDENTITY="" 2>&1 | tee "${GITHUB_WORKSPACE}/build.log"
+          BUILD_STATUS=${PIPESTATUS[0]}
+          set -e
+          if [ "${BUILD_STATUS}" -ne 0 ]; then
+            echo ""
+            echo "=== ERROR SUMMARY (grep error:/FAILED/failure) ==="
+            grep -E 'error:|FAILED|failure' "${GITHUB_WORKSPACE}/build.log" | head -n 100 || true
+            echo "=== END OF ERROR SUMMARY ==="
+            echo "::error::xcodebuild failed with exit code ${BUILD_STATUS}. See ERROR SUMMARY above."
+            exit "${BUILD_STATUS}"
+          fi
+          echo "Build succeeded."
 
       - name: Package unsigned IPA
         run: |
