@@ -38,7 +38,15 @@ jobs:
       - name: List schemes and build (unsigned, Release)
         run: |
           set -euo pipefail
-          cd MezameAlarm.swiftpm
+          echo "=== Repository files ==="
+          find . -maxdepth 3 -print | head -n 100
+          SWIFT_PM_DIR="$(find . -maxdepth 4 -type d -name 'MezameAlarm.swiftpm' | head -n 1)"
+          if [ -z "${SWIFT_PM_DIR}" ]; then
+            echo "::error::MezameAlarm.swiftpm フォルダが見つかりませんでした。上のファイル一覧を確認してください。"
+            exit 1
+          fi
+          echo "Project folder: ${SWIFT_PM_DIR}"
+          cd "${SWIFT_PM_DIR}"
           echo "=== xcodebuild -list ==="
           xcodebuild -list || true
 
