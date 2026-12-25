@@ -3,7 +3,7 @@ import Foundation
 
 /// AlarmKitに渡すメタデータ。
 /// どの種類のアラームかを区別するために使う。
-struct MezameAlarmMetadata: AlarmMetadata {
+struct MezameAlarmMetadata: AlarmMetadata, Codable, Hashable, Sendable {
     /// "soft"（できれば）/ "absolute"（絶対）/ "check"（二度寝チェック）/ "test"
     var kind: String
 }
