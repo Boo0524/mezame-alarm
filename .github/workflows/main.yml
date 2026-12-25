@@ -8,7 +8,7 @@ on:
       - main
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -92,7 +92,21 @@ jobs:
             echo "=== ERROR SUMMARY (grep error:/FAILED/failure) ==="
             grep -E 'error:|FAILED|failure' "${GITHUB_WORKSPACE}/build.log" | head -n 100 || true
             echo "=== END OF ERROR SUMMARY ==="
-            echo "::error::xcodebuild failed with exit code ${BUILD_STATUS}. See ERROR SUMMARY above."
+            # エラー要約をリポジトリに書き戻す（Museが公開ページから読めるようにするため）
+            {
+              echo "Build failed at $(date -u '+%Y-%m-%dT%H:%M:%SZ') exit code ${BUILD_STATUS}"
+              echo "=== ERROR SUMMARY ==="
+              grep -E 'error:|FAILED|failure' "${GITHUB_WORKSPACE}/build.log" | head -n 100 || true
+              echo "=== LAST 80 LINES OF BUILD LOG ==="
+              tail -n 80 "${GITHUB_WORKSPACE}/build.log" || true
+            } > "${GITHUB_WORKSPACE}/build-error.txt"
+            cd "${GITHUB_WORKSPACE}"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add build-error.txt
+            git commit -m "Record build error [skip ci]" || true
+            git push || true
+            echo "::error::xcodebuild failed with exit code ${BUILD_STATUS}. See build-error.txt in the repository."
             exit "${BUILD_STATUS}"
           fi
           echo "Build succeeded."
