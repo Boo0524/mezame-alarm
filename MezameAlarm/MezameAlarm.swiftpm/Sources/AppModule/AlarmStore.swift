@@ -1,4 +1,3 @@
-
 import AlarmKit
 import AppIntents
 import Combine
@@ -276,4 +275,161 @@ final class AlarmStore: ObservableObject {
             )
         )
         let configuration = AlarmManager.AlarmConfiguration(
-            countdownDuration: Alarm.CountdownDuration(preAlert: nil, postAl
+            countdownDuration: Alarm.CountdownDuration(preAlert: nil, postAlert: 300),
+            schedule: schedule,
+            attributes: attributes,
+            stopIntent: nil,
+            secondaryIntent: nil,
+            sound: .default
+        )
+        _ = try await AlarmManager.shared.schedule(id: id, configuration: configuration)
+    }
+
+    /// 停止ボタン＋「アプリを開く」ボタンのアラーム（絶対・チェック・テスト共通）。
+    private func scheduleOpenAppAlarm(
+        id: UUID,
+        title: LocalizedStringResource,
+        kind: String,
+        tintColor: Color,
+        hour: Int,
+        minute: Int,
+        shiftedWeekdays: Set<Int>
+    ) async throws {
+        let alert = AlarmPresentation.Alert(
+            title: title,
+            stopButton: AlarmButton(
+                text: "停止",
+                textColor: .white,
+                systemImageName: "stop.fill"
+            ),
+            secondaryButton: AlarmButton(
+                text: "アプリを開く",
+                textColor: .white,
+                systemImageName: "arrow.up.forward.app"
+            ),
+            secondaryButtonBehavior: .custom
+        )
+        let presentation = AlarmPresentation(alert: alert)
+        let attributes = AlarmAttributes(
+            presentation: presentation,
+            metadata: MezameAlarmMetadata(kind: kind),
+            tintColor: tintColor
+        )
+        let schedule = Alarm.Schedule.relative(
+            .init(
+                time: .init(hour: hour, minute: minute),
+                repeats: shiftedWeekdays.isEmpty
+                    ? .never
+                    : .weekly(TimeMath.localeWeekdays(fromCalendarWeekdays: shiftedWeekdays))
+            )
+        )
+        let configuration = AlarmManager.AlarmConfiguration(
+            countdownDuration: nil,
+            schedule: schedule,
+            attributes: attributes,
+            stopIntent: nil,
+            secondaryIntent: OpenMezameAppIntent(),
+            sound: .default
+        )
+        _ = try await AlarmManager.shared.schedule(id: id, configuration: configuration)
+    }
+
+    // MARK: - キャンセル・ミッション完了
+
+    /// このアプリが登録したアラームをすべてキャンセルする。
+    private func cancelAllExisting() throws {
+        let existing = try AlarmManager.shared.alarms
+        for alarm in existing {
+            try AlarmManager.shared.cancel(id: alarm.id)
+        }
+        // 一覧に載っていない保存済みIDも念のため消しておく（無ければ無視）
+        for idString in scheduledIDs {
+            if let uuid = UUID(uuidString: idString) {
+                try? AlarmManager.shared.cancel(id: uuid)
+            }
+        }
+        scheduledIDs = []
+        checkIDs = []
+        save()
+    }
+
+    func cancelAll() {
+        do {
+            try cancelAllExisting()
+            statusMessage = "すべてのアラームをキャンセルしました。"
+        } catch {
+            statusMessage = "キャンセルに失敗しました: \(error.localizedDescription)"
+        }
+        refreshStatus()
+    }
+
+    /// 起床ミッション完了時: チェックアラームを止めて、起床記録を残す。
+    func completeMission() {
+        for idString in checkIDs {
+            if let uuid = UUID(uuidString: idString) {
+                try? AlarmManager.shared.cancel(id: uuid)
+            }
+        }
+        scheduledIDs.removeAll { checkIDs.contains($0) }
+        checkIDs = []
+        wakeLogs.insert(Date(), at: 0)
+        save()
+        statusMessage = "起床ミッション完了。チェックアラームを止めました。おはようございます！"
+        refreshStatus()
+    }
+
+    func clearWakeLogs() {
+        wakeLogs = []
+    }
+
+    // MARK: - 保存
+
+    private func save() {
+        let settings = SavedSettings(
+            absoluteHour: absoluteHour,
+            absoluteMinute: absoluteMinute,
+            absoluteEnabled: absoluteEnabled,
+            softEnabled: softEnabled,
+            weekdays: weekdays.sorted(),
+            scheduledIDs: scheduledIDs,
+            checkIDs: checkIDs,
+            wakeLogs: wakeLogs
+        )
+        if let data = try? JSONEncoder().encode(settings) {
+            UserDefaults.standard.set(data, forKey: defaultsKey)
+        }
+    }
+
+    // MARK: - 表示用ヘルパー
+
+    static func timeText(hour: Int, minute: Int) -> String {
+        String(format: "%d:%02d", hour, minute)
+    }
+
+    static func dateText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ja_JP")
+        formatter.dateFormat = "M/d(E) H:mm"
+        return formatter.string(from: date)
+    }
+
+    private static func text(for state: AlarmManager.AuthorizationState) -> String {
+        switch state {
+        case .authorized: return "許可済み"
+        case .denied: return "拒否されています"
+        case .notDetermined: return "未許可（セット時に確認します）"
+        @unknown default: return "不明"
+        }
+    }
+}
+
+/// アラーム画面の「アプリを開く」ボタンを押したときに実行されるIntent。
+/// openAppWhenRun = true なので、実行と同時にアプリが前面に開く。
+struct OpenMezameAppIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "アプリを開く"
+    static var openAppWhenRun: Bool = true
+
+    func perform() async throws -> some IntentResult {
+        .result()
+    }
+}
