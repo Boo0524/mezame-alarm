@@ -1,0 +1,102 @@
+name: Build unsigned IPA
+
+# 手動実行（Actionsタブの「Run workflow」）と、mainへのpushで動きます。
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build MezameAlarm (unsigned IPA)
+    # macos-26 は macOS 26 / Xcode 26系が入ったGitHub公式ランナーです。
+    runs-on: macos-26
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode versions and select Xcode 26
+        run: |
+          set -euo pipefail
+          echo "Installed Xcode apps:"
+          ls -d /Applications/Xcode*.app || true
+          # 入っている中で一番新しい Xcode 26.x を選ぶ（なければ既定のまま）
+          XCODE_APP="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "${XCODE_APP}" ]; then
+            echo "Selecting ${XCODE_APP}"
+            sudo xcode-select -s "${XCODE_APP}/Contents/Developer"
+          else
+            echo "Xcode 26.x not found by name; using the runner default."
+          fi
+          xcodebuild -version
+          swift --version || true
+
+      - name: List schemes and build (unsigned, Release)
+        run: |
+          set -euo pipefail
+          cd MezameAlarm.swiftpm
+          echo "=== xcodebuild -list ==="
+          xcodebuild -list || true
+
+          # スキーム名を自動検出する。MezameAlarm があればそれを優先し、
+          # なければ一覧の最初のスキーム、それも取れなければ MezameAlarm を使う。
+          SCHEME="$(xcodebuild -list -json 2>/dev/null | python3 -c '
+          import json, sys
+          try:
+              data = json.load(sys.stdin)
+          except Exception:
+              print("MezameAlarm")
+              raise SystemExit
+          schemes = []
+          for key in ("project", "workspace"):
+              section = data.get(key) or {}
+              if section.get("schemes"):
+                  schemes = section["schemes"]
+                  break
+          if "MezameAlarm" in schemes:
+              print("MezameAlarm")
+          elif schemes:
+              print(schemes[0])
+          else:
+              print("MezameAlarm")
+          ' || echo MezameAlarm)"
+          echo "Using scheme: ${SCHEME}"
+
+          xcodebuild build \
+            -scheme "${SCHEME}" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "${GITHUB_WORKSPACE}/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          echo "Built products:"
+          find "${GITHUB_WORKSPACE}/DerivedData/Build/Products" -maxdepth 3 -print || true
+          APP_PATH="$(find "${GITHUB_WORKSPACE}/DerivedData/Build/Products" -maxdepth 3 -name '*.app' | head -n 1)"
+          if [ -z "${APP_PATH}" ]; then
+            echo "::error::.app が見つかりませんでした。上のビルドログを確認してください。"
+            exit 1
+          fi
+          echo "App: ${APP_PATH}"
+          rm -rf Payload MezameAlarm-unsigned.ipa
+          mkdir -p Payload
+          cp -R "${APP_PATH}" Payload/
+          # IPAは「Payloadフォルダをzipしたもの」です。署名はこの後、
+          # Windows側のAltStore / Sideloadlyが自分のApple IDで行います。
+          zip -r MezameAlarm-unsigned.ipa Payload
+          ls -lh MezameAlarm-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MezameAlarm-unsigned-ipa
+          path: MezameAlarm-unsigned.ipa
+          if-no-files-found: error
