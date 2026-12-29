@@ -26,14 +26,14 @@ enum MissionKind: CaseIterable {
     case calc      // 計算
     case stroop    // 色と文字
     case sequence  // 数字を順番にタップ
-    case reverse   // 数字を逆から入力
+    case spot      // 仲間はずれ探し
 
     var title: String {
         switch self {
         case .calc: return "計算"
         case .stroop: return "色と文字"
         case .sequence: return "数字タップ"
-        case .reverse: return "逆読み数字"
+        case .spot: return "仲間はずれ探し"
         }
     }
 }
@@ -66,8 +66,9 @@ struct MissionView: View {
     @State private var tapNumbers: [Int] = []
     @State private var tapNext: Int = 1
 
-    // 逆読み数字
-    @State private var reverseDigits: String = ""
+    // 仲間はずれ探し
+    @State private var spotEmojis: [String] = []
+    @State private var spotOddIndex: Int = 0
 
     init(store: AlarmStore) {
         self.store = store
@@ -148,17 +149,18 @@ struct MissionView: View {
                         .disabled(number < tapNext)
                 }
             }
-        case .reverse:
-            Text("この数字を逆から入力してください")
+        case .spot:
+            Text("1つだけ違う絵文字をタップ")
                 .font(.footnote).foregroundStyle(.secondary)
-            Text(reverseDigits).font(.system(size: 48, weight: .bold))
-                .frame(maxWidth: .infinity)
-            TextField("逆から入力", text: $input)
-                .keyboardType(.numberPad)
-                .focused($isInputFocused)
-                .font(.title2)
-            Button("答える") { submitReverse() }
-                .disabled(input.isEmpty)
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                ForEach(Array(spotEmojis.enumerated()), id: \.offset) { index, emoji in
+                    Button(emoji) { submitSpot(index) }
+                        .font(.system(size: 40))
+                        .frame(maxWidth: .infinity, minHeight: 64)
+                        .background(Color.gray.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+            }
         }
     }
 
@@ -205,9 +207,15 @@ struct MissionView: View {
             tapNumbers = Array(1...9).shuffled()
             tapNext = 1
             isInputFocused = false
-        case .reverse:
-            reverseDigits = (0..<4).map { _ in String(Int.random(in: 0...9)) }.joined()
-            isInputFocused = true
+        case .spot:
+            let pairs: [(String, String)] = [
+                ("😀", "😃"), ("🐶", "🐺"), ("🍎", "🍏"), ("⭐️", "🌟"),
+                ("🐱", "🐯"), ("🌸", "🌺"), ("🚗", "🚙"), ("⚽️", "🏐")
+            ]
+            let pair = pairs.randomElement() ?? ("😀", "😃")
+            spotOddIndex = Int.random(in: 0..<9)
+            spotEmojis = (0..<9).map { $0 == spotOddIndex ? pair.1 : pair.0 }
+            isInputFocused = false
         }
     }
 
@@ -251,12 +259,11 @@ struct MissionView: View {
         }
     }
 
-    private func submitReverse() {
-        if input == String(reverseDigits.reversed()) {
+    private func submitSpot(_ index: Int) {
+        if index == spotOddIndex {
             advance()
         } else {
-            feedback = "違います。逆から読んでみて。"
-            input = ""
+            feedback = "それは同じやつ。よく見て。"
         }
     }
 }
