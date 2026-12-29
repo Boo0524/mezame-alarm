@@ -8,12 +8,22 @@ struct MezameAlarmMetadata: AlarmMetadata, Codable, Hashable, Sendable {
     var kind: String
 }
 
+/// 自分で追加する「できれば」アラーム1件。
+struct ExtraSoftAlarm: Codable, Identifiable, Equatable {
+    var id: UUID = UUID()
+    var hour: Int = 8
+    var minute: Int = 30
+    var enabled: Bool = true
+}
+
 /// UserDefaultsに保存する設定一式。
 struct SavedSettings: Codable {
     var absoluteHour: Int = 7
     var absoluteMinute: Int = 0
     var absoluteEnabled: Bool = true
     var softEnabled: Bool = true
+    /// 自分で追加した「できれば」アラーム（複数可）
+    var extraSoftAlarms: [ExtraSoftAlarm] = []
     /// 繰り返す曜日。Calendarのweekday（1=日曜 ... 7=土曜）。空なら1回限り。
     var weekdays: [Int] = []
     /// スケジュール済みアラームのID（UUID文字列）
@@ -22,6 +32,21 @@ struct SavedSettings: Codable {
     var checkIDs: [String] = []
     /// 起床ミッション完了の記録（日時）
     var wakeLogs: [Date] = []
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        absoluteHour = try c.decodeIfPresent(Int.self, forKey: .absoluteHour) ?? 7
+        absoluteMinute = try c.decodeIfPresent(Int.self, forKey: .absoluteMinute) ?? 0
+        absoluteEnabled = try c.decodeIfPresent(Bool.self, forKey: .absoluteEnabled) ?? true
+        softEnabled = try c.decodeIfPresent(Bool.self, forKey: .softEnabled) ?? true
+        extraSoftAlarms = try c.decodeIfPresent([ExtraSoftAlarm].self, forKey: .extraSoftAlarms) ?? []
+        weekdays = try c.decodeIfPresent([Int].self, forKey: .weekdays) ?? []
+        scheduledIDs = try c.decodeIfPresent([String].self, forKey: .scheduledIDs) ?? []
+        checkIDs = try c.decodeIfPresent([String].self, forKey: .checkIDs) ?? []
+        wakeLogs = try c.decodeIfPresent([Date].self, forKey: .wakeLogs) ?? []
+    }
 }
 
 /// 時刻（時・分）と、基準日から何日ずれるかをまとめたもの。
