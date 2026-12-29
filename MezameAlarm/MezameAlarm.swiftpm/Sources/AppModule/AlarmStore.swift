@@ -164,11 +164,12 @@ final class AlarmStore: ObservableObject {
             }
 
             for extra in extraSoftAlarms where extra.enabled {
-            if let date = TimeMath.nextDate(hour: extra.hour, minute: extra.minute, weekdays: weekdays) {
-                candidates.append((date, "できれば（追加）"))
+                let id = UUID()
+                try await scheduleSoftAlarm(id: id, hour: extra.hour, minute: extra.minute, dayOffset: 0)
+                newIDs.append(id.uuidString)
             }
-        }
-        if absoluteEnabled {
+
+            if absoluteEnabled {
                 let absoluteID = UUID()
                 try await scheduleOpenAppAlarm(
                     id: absoluteID,
