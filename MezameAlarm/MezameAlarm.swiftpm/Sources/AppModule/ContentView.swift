@@ -22,7 +22,7 @@ struct ContentView: View {
                 wakeLogSection
                 noteSection
             }
-            .navigationTitle("MezameAlarm")
+            .navigationTitle("目覚めアラーム")
             .onAppear {
                 store.refreshStatus()
             }
@@ -57,8 +57,46 @@ struct ContentView: View {
                 Text(store.softTimeText)
                     .fontWeight(.semibold)
             }
-            Toggle("「できれば」を有効にする", isOn: $store.softEnabled)
-            Text("「絶対」の20分前に自動でセットされます（編集はできません）。ここで目が覚めても、まだ20分二度寝できます。停止ボタンで止まり、5分スヌーズも使えます。")
+            Toggle("20分前の「できれば」を有効にする", isOn: $store.softEnabled)
+            Text("「絶対」の20分前に自動でセットされます。停止ボタンで止まり、5分スヌーズも使えます。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            ForEach($store.extraSoftAlarms) { $extra in
+                HStack {
+                    DatePicker(
+                        "追加のできれば",
+                        selection: Binding(
+                            get: {
+                                Calendar.current.date(
+                                    bySettingHour: extra.hour,
+                                    minute: extra.minute,
+                                    second: 0,
+                                    of: Date()
+                                ) ?? Date()
+                            },
+                            set: { date in
+                                extra.hour = Calendar.current.component(.hour, from: date)
+                                extra.minute = Calendar.current.component(.minute, from: date)
+                            }
+                        ),
+                        displayedComponents: .hourAndMinute
+                    )
+                    Toggle("", isOn: $extra.enabled)
+                        .labelsHidden()
+                    Button(role: .destructive) {
+                        store.removeExtraSoftAlarm(id: extra.id)
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+            Button {
+                store.addExtraSoftAlarm()
+            } label: {
+                Label("「できれば」を追加", systemImage: "plus.circle")
+            }
+            Text("追加した時刻も「できれば」と同じく、停止ボタンで止まり5分スヌーズが使えます。曜日設定は共通です。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         } header: {
