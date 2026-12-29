@@ -1,45 +1,14 @@
 import AVFoundation
 import SwiftUI
 
-/// 計算問題1問分。
-struct MissionQuestion: Identifiable {
-    let id = UUID()
-    let text: String
-    let answer: Int
-
-    static func makeSet(count: Int = 3) -> [MissionQuestion] {
-        (0..<count).map { _ in makeOne() }
-    }
-
-    private static func makeOne() -> MissionQuestion {
-        switch Int.random(in: 0...2) {
-        case 0:
-            let a = Int.random(in: 12...89)
-            let b = Int.random(in: 12...89)
-            return MissionQuestion(text: "\(a) + \(b) = ?", answer: a + b)
-        case 1:
-            let a = Int.random(in: 30...99)
-            let b = Int.random(in: 11...29)
-            return MissionQuestion(text: "\(a) - \(b) = ?", answer: a - b)
-        default:
-            let a = Int.random(in: 3...9)
-            let b = Int.random(in: 3...9)
-            return MissionQuestion(text: "\(a) × \(b) = ?", answer: a * b)
-        }
-    }
-}
-
 /// 現在時刻の読み上げ担当。
-/// AlarmKitのアラーム音自体は読み上げにできないため、アプリを開いた時にここで読み上げる。
 @MainActor
 final class SpeechHelper: ObservableObject {
     private let synthesizer = AVSpeechSynthesizer()
 
     func speakCurrentTime() {
         let components = Calendar.current.dateComponents([.hour, .minute], from: Date())
-        let hour = components.hour ?? 0
-        let minute = components.minute ?? 0
-        speak("\(hour)時\(minute)分です。起きる時間です。")
+        speak("\(components.hour ?? 0)時\(components.minute ?? 0)分です。起きる時間です。")
     }
 
     func speak(_ text: String) {
@@ -53,16 +22,52 @@ final class SpeechHelper: ObservableObject {
     }
 }
 
-/// 起床ミッション画面。計算問題3問を解くと完了し、二度寝チェックが止まる。
+enum MissionKind: CaseIterable {
+    case calc      // 計算
+    case stroop    // 色と文字
+    case sequence  // 数字を順番にタップ
+    case reverse   // 数字を逆から入力
+
+    var title: String {
+        switch self {
+        case .calc: return "計算"
+        case .stroop: return "色と文字"
+        case .sequence: return "数字タップ"
+        case .reverse: return "逆読み数字"
+        }
+    }
+}
+
+/// 起床ミッション画面。ランダムなゲーム3ステージをクリアすると完了し、二度寝チェックが止まる。
 struct MissionView: View {
     @ObservedObject var store: AlarmStore
     @StateObject private var speech = SpeechHelper()
-    @State private var questions: [MissionQuestion] = MissionQuestion.makeSet()
-    @State private var currentIndex: Int = 0
-    @State private var input: String = ""
-    @State private var feedback: String = ""
+
+    @State private var kinds: [MissionKind] = []
+    @State private var stageIndex: Int = 0
     @State private var isCompleted: Bool = false
+    @State private var feedback: String = ""
+
+    // 計算
+    @State private var calcText: String = ""
+    @State private var calcAnswer: Int = 0
+    @State private var input: String = ""
     @FocusState private var isInputFocused: Bool
+
+    // 色と文字
+    private let colorNames: [(name: String, color: Color)] = [
+        ("あか", .red), ("あお", .blue), ("みどり", .green), ("きいろ", .yellow), ("むらさき", .purple)
+    ]
+    @State private var stroopWordIndex: Int = 0
+    @State private var stroopInkIndex: Int = 0
+    @State private var stroopChoices: [Int] = []
+
+    // 数字タップ
+    @State private var tapNumbers: [Int] = []
+    @State private var tapNext: Int = 1
+
+    // 逆読み数字
+    @State private var reverseDigits: String = ""
 
     init(store: AlarmStore) {
         self.store = store
@@ -76,7 +81,7 @@ struct MissionView: View {
                 } label: {
                     Label("今の時刻を読み上げる", systemImage: "speaker.wave.2.fill")
                 }
-                Text("アラームを止めたら、この画面で計算問題を3問解いてください。解き終わると二度寝チェックアラーム（+5分・+15分）が止まります。")
+                Text("ランダムなゲームを3ステージクリアすると、二度寝チェックアラーム（+5分・+15分）が止まります。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -88,60 +93,170 @@ struct MissionView: View {
                     Text("チェックアラームは止めました。起床記録にも残しています。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    Button("もう一度ミッションをやる") {
-                        restart()
-                    }
+                    Button("もう一度ミッションをやる") { restart() }
                 }
-            } else if currentIndex < questions.count {
-                Section("問題 \(currentIndex + 1) / \(questions.count)") {
-                    Text(questions[currentIndex].text)
-                        .font(.largeTitle)
-                        .fontWeight(.bold)
-                    TextField("答え", text: $input)
-                        .keyboardType(.numberPad)
-                        .focused($isInputFocused)
-                        .font(.title2)
-                    Button("答える") {
-                        submit()
-                    }
-                    .disabled(input.isEmpty)
+            } else if stageIndex < kinds.count {
+                Section("ステージ \(stageIndex + 1) / \(kinds.count)：\(kinds[stageIndex].title)") {
+                    stageContent(kinds[stageIndex])
                     if !feedback.isEmpty {
-                        Text(feedback)
-                            .foregroundStyle(.red)
+                        Text(feedback).foregroundStyle(.red)
                     }
                 }
             }
         }
         .navigationTitle("起床ミッション")
         .onAppear {
+            if kinds.isEmpty { restart() }
+        }
+    }
+
+    @ViewBuilder
+    private func stageContent(_ kind: MissionKind) -> some View {
+        switch kind {
+        case .calc:
+            Text(calcText).font(.largeTitle).fontWeight(.bold)
+            TextField("答え", text: $input)
+                .keyboardType(.numberPad)
+                .focused($isInputFocused)
+                .font(.title2)
+            Button("答える") { submitCalc() }
+                .disabled(input.isEmpty)
+        case .stroop:
+            Text("文字の「色」を選んでください（意味じゃないよ）")
+                .font(.footnote).foregroundStyle(.secondary)
+            Text(colorNames[stroopWordIndex].name)
+                .font(.system(size: 64, weight: .bold))
+                .foregroundStyle(colorNames[stroopInkIndex].color)
+                .frame(maxWidth: .infinity)
+            HStack(spacing: 10) {
+                ForEach(stroopChoices, id: \.self) { index in
+                    Button(colorNames[index].name) { submitStroop(index) }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.gray)
+                }
+            }
+        case .sequence:
+            Text("1から順番にタップ（次は \(tapNext)）")
+                .font(.footnote).foregroundStyle(.secondary)
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                ForEach(tapNumbers, id: \.self) { number in
+                    Button("\(number)") { submitTap(number) }
+                        .font(.title).fontWeight(.bold)
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                        .background(number < tapNext ? Color.green.opacity(0.35) : Color.orange.opacity(0.25))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .disabled(number < tapNext)
+                }
+            }
+        case .reverse:
+            Text("この数字を逆から入力してください")
+                .font(.footnote).foregroundStyle(.secondary)
+            Text(reverseDigits).font(.system(size: 48, weight: .bold))
+                .frame(maxWidth: .infinity)
+            TextField("逆から入力", text: $input)
+                .keyboardType(.numberPad)
+                .focused($isInputFocused)
+                .font(.title2)
+            Button("答える") { submitReverse() }
+                .disabled(input.isEmpty)
+        }
+    }
+
+    // MARK: - 進行
+
+    private func restart() {
+        kinds = (0..<3).map { _ in MissionKind.allCases.randomElement() ?? .calc }
+        stageIndex = 0
+        isCompleted = false
+        feedback = ""
+        setupStage()
+    }
+
+    private func setupStage() {
+        input = ""
+        feedback = ""
+        guard stageIndex < kinds.count else { return }
+        switch kinds[stageIndex] {
+        case .calc:
+            switch Int.random(in: 0...2) {
+            case 0:
+                let a = Int.random(in: 12...89); let b = Int.random(in: 12...89)
+                calcText = "\(a) + \(b) = ?"; calcAnswer = a + b
+            case 1:
+                let a = Int.random(in: 30...99); let b = Int.random(in: 11...29)
+                calcText = "\(a) - \(b) = ?"; calcAnswer = a - b
+            default:
+                let a = Int.random(in: 3...9); let b = Int.random(in: 3...9)
+                calcText = "\(a) × \(b) = ?"; calcAnswer = a * b
+            }
+            isInputFocused = true
+        case .stroop:
+            stroopWordIndex = Int.random(in: 0..<colorNames.count)
+            repeat {
+                stroopInkIndex = Int.random(in: 0..<colorNames.count)
+            } while stroopInkIndex == stroopWordIndex
+            var choices: Set<Int> = [stroopInkIndex, stroopWordIndex]
+            while choices.count < 4 {
+                choices.insert(Int.random(in: 0..<colorNames.count))
+            }
+            stroopChoices = Array(choices).shuffled()
+            isInputFocused = false
+        case .sequence:
+            tapNumbers = Array(1...9).shuffled()
+            tapNext = 1
+            isInputFocused = false
+        case .reverse:
+            reverseDigits = (0..<4).map { _ in String(Int.random(in: 0...9)) }.joined()
             isInputFocused = true
         }
     }
 
-    private func submit() {
-        guard currentIndex < questions.count, let value = Int(input) else { return }
-        if value == questions[currentIndex].answer {
-            feedback = ""
-            input = ""
-            currentIndex += 1
-            if currentIndex >= questions.count {
-                isCompleted = true
-                isInputFocused = false
-                store.completeMission()
-                speech.speak("おはようございます。起床ミッション完了です。")
-            }
+    private func advance() {
+        stageIndex += 1
+        if stageIndex >= kinds.count {
+            isCompleted = true
+            isInputFocused = false
+            store.completeMission()
+            speech.speak("おはようございます。起床ミッション完了です。")
         } else {
-            feedback = "違います。もう一度考えてみてください。"
+            setupStage()
+        }
+    }
+
+    private func submitCalc() {
+        if Int(input) == calcAnswer {
+            advance()
+        } else {
+            feedback = "違います。もう一度。"
             input = ""
         }
     }
 
-    private func restart() {
-        questions = MissionQuestion.makeSet()
-        currentIndex = 0
-        input = ""
-        feedback = ""
-        isCompleted = false
-        isInputFocused = true
+    private func submitStroop(_ index: Int) {
+        if index == stroopInkIndex {
+            advance()
+        } else {
+            feedback = "それは文字の意味。色の方だよ。"
+            setupStage()
+        }
+    }
+
+    private func submitTap(_ number: Int) {
+        if number == tapNext {
+            tapNext += 1
+            feedback = ""
+            if tapNext > 9 { advance() }
+        } else {
+            feedback = "次は \(tapNext) だよ。"
+        }
+    }
+
+    private func submitReverse() {
+        if input == String(reverseDigits.reversed()) {
+            advance()
+        } else {
+            feedback = "違います。逆から読んでみて。"
+            input = ""
+        }
     }
 }
