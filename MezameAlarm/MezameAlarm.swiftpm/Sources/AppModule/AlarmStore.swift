@@ -12,6 +12,8 @@ final class AlarmStore: ObservableObject {
     @Published var absoluteDate: Date { didSet { save() } }
     @Published var absoluteEnabled: Bool { didSet { save() } }
     @Published var softEnabled: Bool { didSet { save() } }
+    /// 自分で追加した「できれば」アラーム（複数可）
+    @Published var extraSoftAlarms: [ExtraSoftAlarm] { didSet { save() } }
     /// 繰り返す曜日（Calendar形式 1=日曜...7=土曜）。空なら1回限り。
     @Published var weekdays: Set<Int> { didSet { save() } }
     @Published var wakeLogs: [Date] { didSet { save() } }
@@ -40,6 +42,7 @@ final class AlarmStore: ObservableObject {
         ) ?? Date()
         absoluteEnabled = settings.absoluteEnabled
         softEnabled = settings.softEnabled
+        extraSoftAlarms = settings.extraSoftAlarms
         weekdays = Set(settings.weekdays)
         wakeLogs = settings.wakeLogs
         scheduledIDs = settings.scheduledIDs
@@ -86,6 +89,11 @@ final class AlarmStore: ObservableObject {
                weekdays: TimeMath.shiftedWeekdays(weekdays, dayOffset: softTime.dayOffset)
            ) {
             candidates.append((date, "できれば"))
+        }
+        for extra in extraSoftAlarms where extra.enabled {
+            if let date = TimeMath.nextDate(hour: extra.hour, minute: extra.minute, weekdays: weekdays) {
+                candidates.append((date, "できれば（追加）"))
+            }
         }
         if absoluteEnabled {
             if let date = TimeMath.nextDate(hour: absoluteHour, minute: absoluteMinute, weekdays: weekdays) {
@@ -151,11 +159,16 @@ final class AlarmStore: ObservableObject {
 
             if softEnabled {
                 let id = UUID()
-                try await scheduleSoftAlarm(id: id)
+                try await scheduleSoftAlarm(id: id, hour: softTime.hour, minute: softTime.minute, dayOffset: softTime.dayOffset)
                 newIDs.append(id.uuidString)
             }
 
-            if absoluteEnabled {
+            for extra in extraSoftAlarms where extra.enabled {
+            if let date = TimeMath.nextDate(hour: extra.hour, minute: extra.minute, weekdays: weekdays) {
+                candidates.append((date, "できれば（追加）"))
+            }
+        }
+        if absoluteEnabled {
                 let absoluteID = UUID()
                 try await scheduleOpenAppAlarm(
                     id: absoluteID,
@@ -233,8 +246,8 @@ final class AlarmStore: ObservableObject {
     }
 
     /// 「できれば」アラーム（停止ボタン＋5分スヌーズ）。
-    private func scheduleSoftAlarm(id: UUID) async throws {
-        let time = softTime
+    private func scheduleSoftAlarm(id: UUID, hour: Int, minute: Int, dayOffset: Int) async throws {
+        let time = ShiftedTime(hour: hour, minute: minute, dayOffset: dayOffset)
         // 停止ボタンはシステムが自動で表示する（stopButton付き初期化子はdeprecated）。
         let alert = AlarmPresentation.Alert(
             title: "できれば起きる時間です",
@@ -334,6 +347,20 @@ final class AlarmStore: ObservableObject {
         _ = try await AlarmManager.shared.schedule(id: id, configuration: configuration)
     }
 
+    // MARK: - 追加の「できれば」
+
+    func addExtraSoftAlarm() {
+        guard extraSoftAlarms.count < 10 else {
+            statusMessage = "追加できる「できれば」は10件までです。"
+            return
+        }
+        extraSoftAlarms.append(ExtraSoftAlarm())
+    }
+
+    func removeExtraSoftAlarm(id: UUID) {
+        extraSoftAlarms.removeAll { $0.id == id }
+    }
+
     // MARK: - キャンセル・ミッション完了
 
     /// このアプリが登録したアラームをすべてキャンセルする。
@@ -385,16 +412,16 @@ final class AlarmStore: ObservableObject {
     // MARK: - 保存
 
     private func save() {
-        let settings = SavedSettings(
-            absoluteHour: absoluteHour,
-            absoluteMinute: absoluteMinute,
-            absoluteEnabled: absoluteEnabled,
-            softEnabled: softEnabled,
-            weekdays: weekdays.sorted(),
-            scheduledIDs: scheduledIDs,
-            checkIDs: checkIDs,
-            wakeLogs: wakeLogs
-        )
+        var settings = SavedSettings()
+        settings.absoluteHour = absoluteHour
+        settings.absoluteMinute = absoluteMinute
+        settings.absoluteEnabled = absoluteEnabled
+        settings.softEnabled = softEnabled
+        settings.extraSoftAlarms = extraSoftAlarms
+        settings.weekdays = weekdays.sorted()
+        settings.scheduledIDs = scheduledIDs
+        settings.checkIDs = checkIDs
+        settings.wakeLogs = wakeLogs
         if let data = try? JSONEncoder().encode(settings) {
             UserDefaults.standard.set(data, forKey: defaultsKey)
         }
